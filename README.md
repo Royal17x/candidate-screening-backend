@@ -1,63 +1,50 @@
-# AI Code Screening
+<p align="center">
+  <img src="docs/media/logo.png" width="96" alt="Логотип AI Code Screening">
+</p>
+<h1 align="center">AI Code Screening · сервер</h1>
+<p align="center">Kotlin · Ktor · PostgreSQL</p>
+<p align="center">
+  <a href="https://github.com/Royal17x/candidate-screening">Android-приложение</a>
+  · <a href="https://github.com/Royal17x/candidate-screening/releases/latest">Скачать APK</a>
+  · <a href="docs/openapi.yaml">OpenAPI</a>
+</p>
 
-Сервис готовит материалы для технического интервью по снимку GitHub-репозитория.
-Android-клиент обращается к Ktor API. PostgreSQL хранит сессии, очередь и результаты анализа.
+Этот сервер принимает ссылку на GitHub, загружает снимок репозитория и собирает отчёт. В нём видны языки, технологии, структура проекта, важные фрагменты кода и вопросы для интервью. Пока анализ идёт, Android получает статус и процент выполнения. Когда всё готово, приложение запрашивает отчёт.
 
-## Запуск через Docker Compose
+<p align="center">
+  <img src="docs/media/report.png" width="250" alt="Готовый отчёт сервера в Android-приложении">
+  <img src="docs/media/questions.png" width="250" alt="Вопросы с указанием файлов и строк кода">
+</p>
 
-Скопируйте `.env.example` в `.env` рядом с этим README. Задайте в `.env` собственный `DB_PASSWORD`. Запустите из папки проекта:
+На скриншотах результат гостевого анализа `android/architecture-samples`. Запись того же сценария есть в [README приложения](https://github.com/Royal17x/candidate-screening#как-это-выглядит).
+
+## Запустить сервер и базу
+
+Установите Docker Desktop или Docker Engine с Compose. Скопируйте `.env.example` в `.env` и задайте свой `DB_PASSWORD`. Из папки репозитория выполните:
 
 ```sh
 docker compose --env-file .env -f infra/compose.yaml up -d --build
 curl --fail --retry 8 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/health
 ```
 
-Сервер запускается после готовности PostgreSQL и применяет миграции Flyway. После запуска `/health` отвечает `OK`. Для базового анализа публичного репозитория ключ AI не требуется. Если порт 8080 занят, задайте другой `BACKEND_PORT` в `.env`.
+В PowerShell используйте `curl.exe`. При первом запуске Compose собирает сервер, ждёт готовности PostgreSQL, а Flyway создаёт таблицы. Ответ `OK` означает, что сервер принимает запросы. Если порт 8080 занят, укажите другой `BACKEND_PORT` в `.env` и измените порт в проверочной команде.
 
-Остановка сервера и PostgreSQL с сохранением данных:
+Остановить контейнеры с сохранением данных можно командой `docker compose --env-file .env -f infra/compose.yaml down`.
 
-```sh
-docker compose --env-file .env -f infra/compose.yaml down
-```
+## Проверить API
 
-APK находится в [Releases основного проекта](https://github.com/Royal17x/candidate-screening/releases/latest).
+`POST /v1/sessions` создаёт гостевую сессию. Передайте полученный `sessionToken` в заголовке `Authorization: Bearer …`. На каждый новый анализ нужна отдельная строка UUID в `Idempotency-Key`. Если запрос оборвался и вы отправляете его ещё раз, сохраните тот же UUID и тело.
 
-## Запуск backend из исходников
-
-Понадобятся JDK 21 и Docker Compose. В PowerShell из папки проекта:
-
-```powershell
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-# В .env задай собственный DB_PASSWORD.
-docker compose --env-file .env -f infra/compose.yaml up -d --wait postgres
-$cfg = (docker compose --env-file .env -f infra/compose.yaml config --format json | Out-String | ConvertFrom-Json).services.postgres
-$env:DB_USER = $cfg.environment.POSTGRES_USER
-$env:DB_PASSWORD = $cfg.environment.POSTGRES_PASSWORD
-$env:DB_URL = 'jdbc:postgresql://127.0.0.1:{0}/{1}' -f $cfg.ports[0].published, $cfg.environment.POSTGRES_DB
-.\gradlew.bat :backend:server:run --console=plain
-```
-
-Для macOS или Linux запусти тот же Compose и передай в окружение Ktor
-`DB_USER`, `DB_PASSWORD` из `.env` и `DB_URL=jdbc:postgresql://127.0.0.1:15432/screening`.
-Команда запуска — `./gradlew :backend:server:run`. Flyway применяет миграции при старте.
-Второй экземпляр сервера поднимет дополнительные фоновые обработчики, поэтому текущая
-конфигурация рассчитана на один экземпляр backend. Проверка — `GET http://127.0.0.1:8080/health`.
-
-Для тестов запусти Docker Desktop либо Docker Engine и выполни
-`.\gradlew.bat build --console=plain` на Windows или `./gradlew build` на Linux.
-Интеграционные тесты поднимают собственную базу через Testcontainers.
-
-## API и пробный анализ
-
-Маршруты, JSON и коды ошибок описаны в [OpenAPI](docs/openapi.yaml).
-Сначала создай сессию через `POST /v1/sessions`. Сохрани `sessionToken`, передавай его
-в `Authorization: Bearer …`. Для каждого нового анализа создай UUID в заголовке
-`Idempotency-Key`. При сетевом повторе сохрани тот же UUID и тело.
+<details>
+<summary>Пример анализа в PowerShell</summary>
 
 ```powershell
 $base = 'http://127.0.0.1:8080'
 $session = Invoke-RestMethod -Method Post -Uri "$base/v1/sessions"
-$headers = @{ Authorization = "Bearer $($session.sessionToken)"; 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+$headers = @{
+    Authorization = "Bearer $($session.sessionToken)"
+    'Idempotency-Key' = [guid]::NewGuid().ToString()
+}
 $body = @{
     repositoryUrl = 'https://github.com/octocat/Spoon-Knife'
     roleText = 'Frontend Developer'
@@ -73,59 +60,37 @@ $body = @{
     }
     aiConsent = @{ granted = $false; noticeVersion = '1' }
 } | ConvertTo-Json -Depth 5
-$analysis = Invoke-RestMethod -Method Post -Uri "$base/v1/analyses" -Headers $headers -ContentType 'application/json' -Body $body
-Invoke-RestMethod -Uri "$base$($analysis.statusUrl)" -Headers $headers
-# После COMPLETED или PARTIAL:
-Invoke-RestMethod -Uri "$base$($analysis.statusUrl)/report" -Headers $headers
+$analysis = Invoke-RestMethod -Method Post -Uri "$base/v1/analyses" `
+    -Headers $headers -ContentType 'application/json' -Body $body
+$statusUrl = "$base$($analysis.statusUrl)"
+Invoke-RestMethod -Uri $statusUrl -Headers $headers
+# Когда статус станет COMPLETED, получите отчёт.
+Invoke-RestMethod -Uri "$statusUrl/report" -Headers $headers
 ```
 
-Для Android Emulator адрес на машине разработчика — `http://10.0.2.2:8080`.
-На устройстве используй доступный ему HTTPS-адрес. В текущем сервере отладочный
-адрес задаётся через `SERVER_HOST` и `SERVER_PORT`.
+</details>
 
-Если HTTPS-прокси работает на том же сервере, оставь `SERVER_HOST=127.0.0.1`.
-Для раздельных лимитов по IP включи `SERVER_TRUST_LOCAL_PROXY=true` и настрой
-прокси так, чтобы он заменял заголовок `X-Real-IP` адресом своего клиента.
+Как сервер ищет важные места и формирует вопросы, описано в [правилах анализа](docs/analysis-rubric.md). Тела запросов, ответы и ошибки есть в [OpenAPI](docs/openapi.yaml).
 
-## Приватные репозитории и AI
+## Ключи и подключение клиента
 
-- Установи GitHub App с разрешениями **Contents: Read-only** и **Metadata: Read-only**
-  для нужных репозиториев и зарегистрируй callback `/v1/github/callback`.
-  Передай Ktor `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`,
-  `GITHUB_APP_CALLBACK_URL` и `GITHUB_TOKEN_KEY` (32 случайных байта в Base64).
-  Приложение получает только ID подключения и адрес авторизации. Серверный токен
-  хранится зашифрованным. По истечении токена требуется повторное подключение.
-  Отзыв подключения закрывает доступ к сохранённым приватным результатам.
-- Для GigaChat передай серверу `GIGACHAT_AUTH_KEY` из Сбер Studio.
-  По умолчанию используются `GIGACHAT_API_PERS` и `GigaChat-2-Pro`.
-  Их можно переопределить через `GIGACHAT_SCOPE` и `GIGACHAT_MODEL`.
-  Если JVM не доверяет сертификатам провайдера, укажи путь к официальному PEM-файлу УЦ
-  в `GIGACHAT_CA_CERT`. Проверка TLS остаётся включённой.
+Гостевой анализ открытых репозиториев запускается сразу после установки. Для Android-эмулятора адрес локального сервера — `http://10.0.2.2:8080`. Для физического устройства укажите доступный ему HTTPS-адрес. Как поменять адрес, показано в [инструкции Android-клиента](https://github.com/Royal17x/candidate-screening/tree/main/frontend#readme).
 
-### Личные ключи и аккаунты
+<details>
+<summary>Аккаунты, GigaChat и GitHub App</summary>
 
-Базовый анализ доступен с гостевой сессией. Аккаунт хранит профиль и до 50 синхронизированных отчётов. Удаление аккаунта отзывает его сессии и удаляет связанные серверные данные. Для восстановления пароля пользователь сохраняет одноразовый код, показанный при регистрации.
+- Аккаунт хранит профиль и до 50 отчётов. Для восстановления пароля пользователь сохраняет код, показанный при регистрации. При удалении аккаунта сервер отзывает сессии и удаляет данные аккаунта.
+- Для личных ключей GigaChat задайте `ACCOUNT_SECRET_KEY` — случайные 32 байта в Base64. Храните значение между перезапусками. Ключи пользователей сервер хранит зашифрованными. Если Java требует [корневой сертификат](https://developers.sber.ru/docs/ru/gigachat/certificates), передайте путь к PEM через `GIGACHAT_CA_CERT`.
+- Для общего ключа задайте `GIGACHAT_AUTH_KEY`. При необходимости поменяйте тариф и модель через `GIGACHAT_SCOPE` и `GIGACHAT_MODEL`. В Android включите «Дополнять вопросы с ИИ». При сбое GigaChat отчёт сохраняет вопросы, составленные самим сервером.
+- Для приватных репозиториев API поддерживает GitHub App с разрешениями **Contents: Read-only** и **Metadata: Read-only**. Задайте callback `/v1/github/callback` и переменные `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_CALLBACK_URL` и `GITHUB_TOKEN_KEY` (32 случайных байта в Base64).
+- Для OpenAI предусмотрены `OPENAI_API_KEY` и `OPENAI_MODEL`. Суточный лимит сервера для генерации задаётся через `AI_DAILY_TOKEN_BUDGET`. Платные вызовы и GitHub App проверяйте отдельно с данными своего окружения.
 
-Чтобы сервер принимал личные ключи GigaChat, задай `ACCOUNT_SECRET_KEY` — случайные 32 байта в Base64. Храни этот ключ в секретах сервера и сохраняй между перезапусками. Android передаёт ключ GigaChat по HTTPS, сервер проверяет тариф и хранит пользовательский ключ зашифрованным. Для проверки режима с личными ключами можно оставить `GIGACHAT_AUTH_KEY` пустым.
+Передайте эти переменные процессу Ktor. Для контейнера добавьте нужные значения в окружение сервиса `server` через локальный Compose override. При необходимости подключите PEM как файл только для чтения.
 
-Для личных ключей также действует `GIGACHAT_CA_CERT`. Если цепочка GigaChat не входит в хранилище Java, укажи путь к [корневому сертификату Минцифры](https://developers.sber.ru/docs/ru/gigachat/certificates) при запуске сервера.
+</details>
 
-В кабинете общий расход считается по статистике генераций GigaChat и сохраняется при замене ключа. Значение для прогресс-бара по умолчанию — 100 000 токенов. Это настраиваемый ориентир приложения. Остаток пакета запрашивается отдельно и показывается, когда GigaChat возвращает его. Активность по дням считается в UTC после применения миграции V16.
+## Для разработки
 
-Сервер использует `https://api.giga.chat/v1` — [основной адрес GigaChat](https://developers.sber.ru/docs/ru/gigachat/api/reference/rest/gigachat-api). При тайм-ауте подключения клиент повторяет установку соединения в пределах общего срока запроса.
-  В Android открой **Настройки анализа → GigaChat** и нажми **Проверить подключение**.
-  Для генерации включи **Дополнять вопросы с ИИ**. Согласие версии `2` разрешает
-  передать выбранные фрагменты публичного репозитория, роль и уровень.
-  Запрос генерации резервирует 12 000 токенов из `AI_DAILY_TOKEN_BUDGET`
-  (по умолчанию 120 000 в сутки). При отказе провайдера сохраняются вопросы по правилам.
-- Для OpenAI задай `OPENAI_API_KEY`, `OPENAI_MODEL` с поддержкой структурированных ответов
-  и целочисленный `AI_DAILY_TOKEN_BUDGET`. Один вызов резервирует 4096 токенов
-  из суточного лимита UTC. При отсутствии настройки или исчерпании бюджета
-  собеседование остаётся доступным в статическом виде, а отчёт получает предупреждение.
-  Провайдер получает только пронумерованные категории вопросов и уровень, если пользователь
-  дал согласие версии `1`. Ключи и пароли передаются только в окружение сервера.
-- Терминальные анализы и сохранённые источники хранятся до семи суток.
-  Владелец может удалить их раньше через `DELETE /v1/analyses/{id}`.
-  Для GitHub OAuth и платных вызовов требуется отдельная проверка в целевом окружении.
+Запускайте тесты командой `./gradlew check` или `.\gradlew.bat check` на Windows. Для части тестов нужен Docker: Testcontainers запускает отдельный PostgreSQL. Чтобы запустить Ktor из IDE, укажите JDK 21, передайте `DB_URL`, `DB_USER` и `DB_PASSWORD` и выполните `:backend:server:run`. Для базы можно оставить только сервис `postgres` из Compose.
 
-Правила статической оценки и ограничения описаны в [рубрике](docs/analysis-rubric.md).
+Общие проверки и обновление VPS находятся в [основном репозитории](https://github.com/Royal17x/candidate-screening/actions). Эта копия подходит для локального запуска сервера через Compose.
