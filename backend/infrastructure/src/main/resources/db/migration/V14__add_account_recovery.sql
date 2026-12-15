@@ -1,0 +1,1 @@
+ALTER TABLE accounts ADD COLUMN recovery_hash VARCHAR(64) UNIQUE;

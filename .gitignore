@@ -1,0 +1,23 @@
+# Build output and caches
+.gradle/
+.kotlin/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# Machine configuration and secrets
+local.properties
+.env
+.env.*
+!.env.example
+keystore.properties
+*.jks
+*.keystore
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini

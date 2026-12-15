@@ -1,0 +1,420 @@
+openapi: 3.1.0
+info:
+  title: AI Code Screening API
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:8080
+security:
+  - Session: []
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Проверить доступность сервера
+      security: []
+      responses:
+        '200':
+          description: Backend запущен
+          content:
+            text/plain:
+              schema: { type: string, example: OK }
+  /v1/sessions:
+    post:
+      operationId: createSession
+      summary: Создать анонимную сессию
+      security: []
+      responses:
+        '201':
+          description: Сессия создана. Хранить токен как секрет.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionResponse' }
+        '429': { $ref: '#/components/responses/RateLimit' }
+  /v1/ai/gigachat/check:
+    post:
+      operationId: checkGigaChat
+      summary: Проверить доступ сервера к настроенной модели GigaChat
+      responses:
+        '200':
+          description: Статус подключения без передачи данных репозитория
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [READY, NOT_CONFIGURED, AI_AUTH_FAILED, AI_MODEL_UNAVAILABLE, AI_UNAVAILABLE, AI_TIMEOUT, AI_TLS_ERROR, AI_RATE_LIMITED, AI_BUDGET_EXCEEDED, AI_INVALID_RESPONSE]
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimit' }
+  /v1/github/connections:
+    post:
+      operationId: startGitHubConnection
+      summary: Начать подключение GitHub
+      responses:
+        '201':
+          description: Открыть authorizationUrl в браузере
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connectionId, authorizationUrl]
+                properties:
+                  connectionId: { type: string, format: uuid }
+                  authorizationUrl: { type: string, format: uri }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/github/connections/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getGitHubConnection
+      summary: Прочитать состояние подключения
+      responses:
+        '200':
+          description: Статус подключения
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connectionId, status]
+                properties:
+                  connectionId: { type: string, format: uuid }
+                  status: { type: string, enum: [PENDING, CONNECTED, DENIED, EXPIRED] }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: revokeGitHubConnection
+      summary: Отозвать подключение GitHub
+      responses:
+        '204': { description: Подключение отозвано }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/github/callback:
+    get:
+      operationId: completeGitHubConnection
+      summary: Обработать ответ GitHub из браузера
+      security: []
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+      responses:
+        '200': { description: 'GitHub подключён, можно вернуться в приложение' }
+        '400': { description: Подключение отклонено или истекло }
+  /v1/analyses:
+    post:
+      operationId: createAnalysis
+      summary: Поставить анализ в очередь
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: UUID нового запуска. Повтор того же тела сохраняет analysisId.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAnalysisRequest' }
+      responses:
+        '202':
+          description: Анализ принят или найден по тому же ключу
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [analysisId, status, statusUrl, createdAt]
+                properties:
+                  analysisId: { type: string, format: uuid }
+                  status: { $ref: '#/components/schemas/AnalysisStatus' }
+                  statusUrl: { type: string, example: /v1/analyses/1c4cb246-df98-43d2-aea3-19c88106bd70 }
+                  createdAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimit' }
+  /v1/analyses/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getAnalysis
+      summary: Прочитать состояние анализа
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteAnalysis
+      summary: Удалить анализ и его данные
+      responses:
+        '204': { description: Анализ и хранимые данные снимка удалены }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/analyses/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: cancelAnalysis
+      summary: Отменить активный анализ
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+  /v1/analyses/{id}/report:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getAnalysisReport
+      summary: Прочитать отчёт
+      responses:
+        '200':
+          description: Опубликованный отчёт, включая частичный
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+  /v1/analyses/{id}/tree:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getRepositoryTree
+      summary: Прочитать страницу дерева
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: Страница элементов в порядке пути
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tree' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+  /v1/analyses/{id}/files/{fileId}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getRepositoryFile
+      summary: Прочитать диапазон строк файла
+      parameters:
+        - { name: fromLine, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: Строки файла того же снимка
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/File' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    Session: { type: http, scheme: bearer }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Error:
+      description: Ошибка запроса или состояния ресурса
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    RateLimit:
+      description: Превышен лимит
+      headers:
+        Retry-After: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Status:
+      description: Фактическое состояние анализа, включая статус после отмены
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Status' }
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message, retryable, requestId, fieldErrors]
+      properties:
+        code:
+          type: string
+          examples: [INVALID_SESSION, ANALYSIS_NOT_FOUND, IDEMPOTENCY_CONFLICT, GITHUB_ACCESS_REVOKED, ANALYSIS_EXPIRED]
+        message: { type: string }
+        retryable: { type: boolean }
+        requestId: { type: string, format: uuid }
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
+    SessionResponse:
+      type: object
+      required: [sessionId, sessionToken, expiresAt]
+      properties:
+        sessionId: { type: string, format: uuid }
+        sessionToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+    CreateAnalysisRequest:
+      type: object
+      required: [repositoryUrl, roleText, roleProfile, level, accessMode, options, aiConsent]
+      properties:
+        repositoryUrl: { type: string, format: uri, example: 'https://github.com/octocat/Spoon-Knife' }
+        roleText: { type: string, minLength: 2, maxLength: 120 }
+        roleProfile: { type: string, example: FRONTEND }
+        level: { type: string, enum: [JUNIOR, MIDDLE, SENIOR] }
+        accessMode: { type: string, enum: [PUBLIC, PRIVATE] }
+        githubConnectionId: { type: [string, 'null'], format: uuid }
+        options:
+          type: object
+          required: [analyzeReadme, analyzeStructure, analyzeTechnologies, analyzeKeyPlaces, analyzeAiSignals]
+          properties:
+            analyzeReadme: { type: boolean }
+            analyzeStructure: { type: boolean }
+            analyzeTechnologies: { type: boolean }
+            analyzeKeyPlaces: { type: boolean }
+            analyzeAiSignals: { type: boolean }
+        aiConsent:
+          type: object
+          required: [granted, noticeVersion]
+          properties:
+            granted: { type: boolean }
+            noticeVersion:
+              type: string
+              description: Версия 1 разрешает передать темы и уровень. Версия 2 разрешает передать выбранные фрагменты публичного репозитория, роль и уровень в GigaChat.
+              example: '2'
+    AnalysisStatus:
+      type: string
+      enum: [QUEUED, RUNNING, COMPLETED, PARTIAL, FAILED, CANCELLED]
+    Status:
+      type: object
+      required: [analysisId, status, createdAt, stage, progressPercent, cancelRequested, warnings]
+      properties:
+        analysisId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/AnalysisStatus' }
+        createdAt: { type: string, format: date-time }
+        stage: { type: [string, 'null'] }
+        progressPercent: { type: integer, minimum: 0, maximum: 100 }
+        cancelRequested: { type: boolean }
+        warnings: { type: array, items: { type: string } }
+        failureCode: { type: [string, 'null'] }
+        expiresAt: { type: [string, 'null'], format: date-time }
+    Tree:
+      type: object
+      required: [commitSha, entries, nextCursor, truncated]
+      properties:
+        commitSha: { type: string }
+        nextCursor: { type: [string, 'null'] }
+        truncated: { type: boolean }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [path, kind, mode, sizeBytes]
+            properties:
+              path: { type: string }
+              kind: { type: string, enum: [blob, tree, commit] }
+              mode: { type: string }
+              sizeBytes: { type: [integer, 'null'] }
+              fileId: { type: [string, 'null'], format: uuid }
+    File:
+      type: object
+      required: [commitSha, path, sizeBytes, fromLine, totalLines, lines]
+      properties:
+        commitSha: { type: string }
+        path: { type: string }
+        sizeBytes: { type: integer }
+        fromLine: { type: integer, minimum: 1 }
+        totalLines: { type: integer, minimum: 0 }
+        lines: { type: array, maxItems: 500, items: { type: string } }
+    Evidence:
+      type: object
+      required: [fileId, path, fromLine, toLine, lines]
+      properties:
+        fileId: { type: string, format: uuid }
+        path: { type: string }
+        fromLine: { type: integer, minimum: 1 }
+        toLine: { type: integer, minimum: 1 }
+        lines: { type: array, items: { type: string } }
+    Report:
+      type: object
+      required: [commitSha, branch, rubricVersion, summary, fileCount, inspectedFileCount, technologies, keyPlaces, questions, aiSignals, components, warnings]
+      properties:
+        commitSha: { type: string }
+        branch: { type: string }
+        rubricVersion: { type: string }
+        summary: { type: string }
+        fileCount: { type: integer, minimum: 0 }
+        inspectedFileCount: { type: integer, minimum: 0 }
+        warnings: { type: array, items: { type: string } }
+        components:
+          type: object
+          additionalProperties: { type: string, enum: [DISABLED, UNAVAILABLE, PARTIAL, EMPTY, READY] }
+        technologies:
+          type: array
+          items:
+            type: object
+            required: [name, evidence]
+            properties:
+              name: { type: string }
+              evidence: { $ref: '#/components/schemas/Evidence' }
+        keyPlaces:
+          type: array
+          items:
+            type: object
+            required: [id, title, topic, ruleId, relevanceScore, complexity, evidence]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              topic: { type: string }
+              ruleId: { type: string }
+              relevanceScore: { type: integer, minimum: 0, maximum: 100 }
+              complexity: { type: string, enum: [LOW, MEDIUM] }
+              evidence: { $ref: '#/components/schemas/Evidence' }
+              relatedKeyPlaceIds: { type: array, items: { type: string } }
+              targetEvidence:
+                description: Файл и строки второго конца подтверждённой связи
+                $ref: '#/components/schemas/Evidence'
+        questions:
+          type: array
+          items:
+            type: object
+            required: [id, text, topic, keyPlaceId, evidence]
+            properties:
+              id: { type: string }
+              text: { type: string }
+              topic: { type: string }
+              keyPlaceId: { type: string }
+              evidence: { $ref: '#/components/schemas/Evidence' }
+              sourceType: { type: string, enum: [CODE, MANIFEST, README], default: CODE }
+        aiSignals:
+          type: array
+          items:
+            type: object
+            required: [observation, alternativeExplanation, evidence]
+            properties:
+              observation: { type: string }
+              alternativeExplanation: { type: string }
+              evidence: { $ref: '#/components/schemas/Evidence' }
