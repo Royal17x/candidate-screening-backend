@@ -10,7 +10,7 @@ RUN sh ./gradlew --no-daemon :backend:server:installDist
 FROM eclipse-temurin:21-jre-jammy
 
 WORKDIR /app
-COPY --from=build /workspace/backend/server/build/install/server/ ./
+COPY --from=build --chown=10001:10001 /workspace/backend/server/build/install/server/ ./
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/app/bin/server"]

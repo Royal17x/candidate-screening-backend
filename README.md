@@ -9,7 +9,7 @@ Android-клиент обращается к Ktor API. PostgreSQL хранит �
 
 ```sh
 docker compose --env-file .env -f infra/compose.yaml up -d --build
-curl --fail http://127.0.0.1:8080/health
+curl --fail --retry 8 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/health
 ```
 
 Сервер запускается после готовности PostgreSQL и применяет миграции Flyway. После запуска `/health` отвечает `OK`. Для базового анализа публичного репозитория ключ AI не требуется. Если порт 8080 занят, задайте другой `BACKEND_PORT` в `.env`.
